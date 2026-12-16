@@ -519,6 +519,8 @@ Ingelogd als `GROEP1\Administrator` → **Failover Cluster Manager** → **Valid
 
 ### Stap 3: Quorum
 
+witness folder moet je maken op dc-01 vm niet op de server zelf
+
 Op de DC: map `C:\Witness` → **Advanced Sharing** → share `Witness` → **Permissions** en **Security**: `HV-CLUSTER` (Object Types: Computers) **Full Control**.
 
 Failover Cluster Manager → rechtsklik cluster → **More Actions → Configure Cluster Quorum Settings…** → *Select the quorum witness* → **File share witness** → `\\DC-01\Witness` → Finish.
