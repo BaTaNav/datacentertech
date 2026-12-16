@@ -509,6 +509,8 @@ Een failover cluster bouwen van HV-01 en HV-02 met de SAN-disk als Cluster Share
 
 ### Stap 1: Validatie
 
+Tests voor validatie alleen op HV-01 runnen
+
 Ingelogd als `GROEP1\Administrator` → **Failover Cluster Manager** → **Validate Configuration…** → HV-01, HV-02 → **Run all tests**.
 
 ### Stap 2: Cluster aanmaken
