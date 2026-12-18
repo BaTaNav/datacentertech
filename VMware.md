@@ -70,6 +70,27 @@
 
 ### Hostname wijzigen
 
+### Vast IP instellen (DCUI)
+
+De router geeft geen DHCP. Zonder vast IP krijgt ESXi een `169.254.x.x`-adres ("DHCP lookup failed").
+
+1. **F2** → login `root`
+2. **Configure Management Network**
+3. **Network Adapters** → enkel **vmnic0** (management, Gi1/0/3 / Gi1/0/4)
+4. **IPv4 Configuration** → *Set static IPv4 address*
+
+| | Server 1 | Server 2 |
+|---|---|---|
+| IP | `192.168.1.10` | `192.168.1.11` |
+| Subnet | `255.255.255.0` | `255.255.255.0` |
+| Gateway | `192.168.1.1` | `192.168.1.1` |
+
+5. **DNS Configuration** → `8.8.8.8` / `8.8.4.4` + hostname (`esx-01` / `esx-02`)
+6. **Esc** → **Y** (netwerk herstarten)
+7. **Test Management Network** → gateway en DNS **OK**
+
+> De iDRAC-console typt QWERTY: let op bij het root-wachtwoord.
+
 In de ESXi Host Client:
 
 1. Ga naar **Networking**
@@ -138,6 +159,40 @@ Netwerkpad:
 ```
 
 ---
+
+### Installer starten
+
+De installer draait op een pc in `192.168.1.0/24` (aangesloten op onze switch), niet op de server.
+
+- ISO mounten: rechtsklik → **Mount** (of *Openen met → Windows Verkenner*)
+- Geen Mount-optie: ISO uitpakken met 7-Zip
+- Starten: `vcsa-ui-installer\win32\installer.exe` → **Install**
+
+### Stage 1 – Deploy
+
+| Stap | Waarde |
+|---|---|
+| Target | `192.168.1.11` (server 2), `root` |
+| VM name | `ESXVC01` |
+| Root password | `Student1.` |
+| Deployment size | Tiny |
+| Datastore | lokale datastore, *Thin Disk Mode* ✔ |
+| FQDN | `192.168.1.100` (geen DNS-record) |
+| IP / mask / gateway | `192.168.1.100` / 24 / `192.168.1.1` |
+| DNS | `8.8.8.8` |
+
+### Stage 2 – Setup
+
+| Stap | Waarde |
+|---|---|
+| Time sync | met de ESXi-host |
+| SSO domain | `vsphere.local` |
+| SSO password | `Student1.` |
+| CEIP | uit |
+
+Login: `https://192.168.1.100` → `administrator@vsphere.local`.
+
+> Er is maar **één** vCenter nodig (op server 2). Server 1 wordt daarna toegevoegd via **Datacenter → Add Host**.
 
 ## Les 4 – ESX networking (vSwitch & VLANs)
 
@@ -275,6 +330,26 @@ Resultaat: beide pings **geslaagd** ✅
 - **Oorzaak:** bij de Storage-portgroup was VLAN ID **40** niet ingevuld.
 - **Oplossing:** VLAN ID op `40` gezet → ping werkt.
 
+  **Probleem 3: vMotion en Storage kwamen op een eigen vSwitch (vSwitch2, vSwitch3)**
+- **Oorzaak:** bij ADD NETWORKING telkens *New standard switch* gekozen.
+- **Oplossing:** vmk1/vmk2 en vSwitch2/3 verwijderd, opnieuw toegevoegd met *Select an existing standard switch* → **vSwitch1**.
+
+**Probleem 4: vmkping naar 192.168.30.x / 192.168.40.100 lukt niet**
+- **Oorzaak:** vSwitch1 had geen uplink (kolom *Uplinks* leeg in `esxcfg-vswitch -l`).
+- **Oplossing:** vmnic1 als uplink toegevoegd (vSwitch1 → *Manage Physical Adapters*), of:
+
+```
+esxcfg-vswitch -L vmnic1 vSwitch1
+```
+
+Nuttige checks:
+
+```
+esxcli network nic list
+esxcfg-vswitch -l
+esxcli network ip interface ipv4 get
+```
+
 ### Volgende stap
 
 Als de storage (volgende opdracht) werkt, kunnen we **NIC teaming** toepassen: meerdere fysieke links tussen de switch en de ESXi-hosts.
@@ -359,6 +434,38 @@ show interfaces trunk
 > De datastore **niet** op beide hosts aanmaken/formatteren, anders wordt de LUN gewist.
  
 ### Testen
+
+### Problemen
+
+**Probleem 1: Dynamic Discovery toont de targets van alle groepen**
+- **Oplossing:** **Static Discovery** met enkel ons eigen target:
+  - Server 1: `iqn.2000-01.com.synology:NAS-2.Target-1.20d41b56c65`
+  - Server 2: `iqn.2000-01.com.synology:NAS-2.Target-12.20d41b56c65`
+  - Beide targets → **LUN-4** (250 GB)
+
+**Probleem 2: "Cannot change the host configuration. Failed to update disk partitions" bij New Datastore**
+- **Oorzaak:** de LUN bevatte nog de partities (MSR + NTFS) en een SCSI-reservatie van de Windows Failover Cluster.
+- Controle via SSH:
+
+```
+partedUtil getptbl /vmfs/devices/disks/naa.<id>
+grep -i reservation /var/log/vmkernel.log | tail
+```
+
+- **Oplossing:** reservatie vrijgemaakt (Synology SAN Manager: targets disable/enable), daarna:
+
+```
+vmkfstools -L lunreset /vmfs/devices/disks/naa.<id>
+partedUtil mklabel /vmfs/devices/disks/naa.<id> gpt
+```
+
+Gelukt als `mklabel` geen output geeft en `getptbl` geen partities meer toont.
+
+> Bij herinstallatie na Hyper-V: eerst de Windows-cluster vernietigen (**Destroy Cluster**), anders blijft de reservatie op de LUN staan.
+
+### Waar staat de datastore?
+- Host → tab **Datastores**
+- Storage-weergave (cilinder-icoon) → `iSCSI-DS01` → tab **Hosts** → beide hosts moeten erbij staan
  
 1. SSH aanzetten: host → **Configure → System → Services → SSH → START**
 2. Verbinden vanaf pc:
@@ -404,7 +511,8 @@ De cluster verder opbouwen: hosts in een cluster met HA en DRS, twee resource po
 1. Rechtsklik op het **Datacenter** → **New Cluster**
 2. Naam: `<clusternaam>`
 3. **vSphere DRS** aan, **vSphere HA** aan, **vSAN** uit
-4. Cluster image: `<gekozen optie>`
+4. **Manage all hosts in the cluster with a single image**: ❌ uitgevinkt (baselines). Met een image moeten alle hosts identiek zijn en kan je achteraf niet meer terug.
+5. Hosts in de cluster slepen (of host → **Move To…**). Bij de vraag over resource pools: *root resource pool*.
 
 > **vSAN** bundelt de lokale schijven van de hosts tot één gedeelde datastore. Dat is hier niet nodig, want de shared storage komt van de Synology via iSCSI (les 5).
 
@@ -438,6 +546,7 @@ EVC staat **uit**, op advies van de leerkracht.
 
 ### Resource pools en gebruikers
 
+Gebruikers: menu **☰ → Administration → Single Sign On → Users and Groups** → tab **Users** → domein **vsphere.local** → **ADD**.
 **Resource pools** (cluster → New Resource Pool)
 
 | Pool | CPU limit | Memory limit |
