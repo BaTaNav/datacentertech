@@ -128,6 +128,13 @@ interface FastEthernet0/1
  ip nat inside
  no shutdown
 
+! --- DHCP-pool LAN (.1 - .100 voorbehouden voor vaste IP's) ---
+ip dhcp excluded-address 192.168.1.1 192.168.1.100
+ip dhcp pool LAN
+ network 192.168.1.0 255.255.255.0
+ default-router 192.168.1.1
+ dns-server 8.8.8.8 8.8.4.4
+
 ! --- Dynamic NAT (PAT) ---
 access-list 1 permit 192.168.1.0 0.0.0.255
 ip nat inside source list 1 interface FastEthernet0/0 overload
